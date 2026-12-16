@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application
+        android:name=".LumiasApplication"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.LumiasF08Pro"
+        android:usesCleartextTraffic="true">
+
+        <!-- Honor MagicOS 11 native Liquid Glass / Transparent Card launcher flag -->
+        <meta-data
+            android:name="feature_support_transparent_card"
+            android:value="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".widget.LumiasFullWidgetProvider"
+            android:exported="true"
+            android:label="Lumias F08 Pro · Đầy đủ 4×2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_TOGGLE_POWER" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_SPEED_UP" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_SPEED_DOWN" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_TOGGLE_SWING" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_TOGGLE_MODE" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_TOGGLE_LED" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_lumias_full_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.LumiasBarWidgetProvider"
+            android:exported="true"
+            android:label="Lumias F08 Pro · Thanh 4×1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_TOGGLE_POWER" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_SPEED_UP" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_SPEED_DOWN" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_TOGGLE_SWING" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_lumias_bar_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.LumiasCompactWidgetProvider"
+            android:exported="true"
+            android:label="Lumias F08 Pro · Gọn 2×2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_TOGGLE_POWER" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_SPEED_UP" />
+                <action android:name="com.lumias.f08pro.widget.ACTION_SPEED_DOWN" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_lumias_compact_info" />
+        </receiver>
+
+        <service
+            android:name=".service.LumiasForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name=".service.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/ota_file_paths" />
+        </provider>
+    </application>
+</manifest>

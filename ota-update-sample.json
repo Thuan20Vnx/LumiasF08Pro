@@ -1,0 +1,7 @@
+{
+  "versionCode": 2,
+  "versionName": "1.1.0",
+  "title": "Lumias F08 Pro v1.1.0",
+  "changelog": "- Sửa giật menu khi chuyển Cài đặt -> Tổng quan\n- Sửa lỗi không fallback thời tiết ngoài trời khi đã liên kết đồng hồ Qingping\n- Thêm tự học nhiệt độ & cập nhật OTA trong app",
+  "apkUrl": "https://github.com/Thuan20Vnx/LumiasF08Pro/releases/download/v1.1.0/LUMIAS-F08PRO-release.apk"
+}

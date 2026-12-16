@@ -1,0 +1,1 @@
+-keep class com.lumias.f08pro.** { *; }

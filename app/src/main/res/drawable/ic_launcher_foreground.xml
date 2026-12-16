@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle luminous outer ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#55FFFFFF"
+        android:strokeWidth="2.5"
+        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z" />
+    <!-- 3 stylized sculpted turbine blades -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,54 C52,40 58,26 68,26 C74,26 76,34 70,42 C65,48 59,51 54,54 Z" />
+    <path
+        android:fillColor="#E6FFFFFF"
+        android:pathData="M54,54 C67,56 79,66 75,75 C72,81 64,80 59,72 C55,66 54,60 54,54 Z" />
+    <path
+        android:fillColor="#CCFFFFFF"
+        android:pathData="M54,54 C42,63 29,65 27,56 C25,50 32,44 40,45 C47,46 51,50 54,54 Z" />
+    <!-- Center hub -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,48 A6,6 0 1,1 53.99,48 Z" />
+    <path
+        android:fillColor="#FF007AFF"
+        android:pathData="M54,51 A3,3 0 1,1 53.99,51 Z" />
+</vector>

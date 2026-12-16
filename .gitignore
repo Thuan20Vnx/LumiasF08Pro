@@ -1,0 +1,17 @@
+# Signing keys & local environment (NEVER commit!)
+*.jks
+*.keystore
+local.properties
+
+# Gradle & build outputs
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
