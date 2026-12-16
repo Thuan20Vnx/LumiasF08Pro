@@ -59,7 +59,9 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -379,11 +381,20 @@ fun GlassPillBadge(
     dotColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
+    val p = LocalLumiasPalette.current
+    val baseFill = if (p.isDark) Color(0xE0111A2B) else Color(0xEBFFFFFF)
+    val pillBg = accentColor.copy(alpha = if (p.isDark) 0.30f else 0.22f).compositeOver(baseFill)
+    val pillBorder = accentColor.copy(alpha = if (p.isDark) 0.56f else 0.44f)
+    val labelColor = if (p.isDark) {
+        lerp(accentColor, Color.White, 0.36f)
+    } else {
+        lerp(accentColor, Color(0xFF0A1426), 0.30f)
+    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = accentColor.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.22f))
+        color = pillBg,
+        border = BorderStroke(1.dp, pillBorder)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -400,9 +411,9 @@ fun GlassPillBadge(
             }
             Text(
                 text = text,
-                color = accentColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = labelColor,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

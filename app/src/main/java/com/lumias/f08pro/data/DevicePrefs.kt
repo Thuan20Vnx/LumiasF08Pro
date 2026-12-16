@@ -217,6 +217,7 @@ data class FanProfile(
  * - fanLevel: 0 = giữ nguyên, 1..7 = đổi cấp gió
  * - swingAction: 0 = giữ nguyên, 1 = bật đảo gió, 2 = tắt đảo gió
  * - modeAction: 0 = giữ nguyên, 1 = gió thường, 2 = gió ngủ
+ * - tempAutoAction: 0 = giữ nguyên, 1 = bật theo nhiệt độ, 2 = tắt theo nhiệt độ
  */
 data class FanScheduleRule(
     val id: String,
@@ -227,7 +228,8 @@ data class FanScheduleRule(
     val powerAction: Int = 0,
     val fanLevel: Int = 0,
     val swingAction: Int = 0,
-    val modeAction: Int = 0
+    val modeAction: Int = 0,
+    val tempAutoAction: Int = 0
 ) {
     fun formatTime(): String = "%02d:%02d".format(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
 
@@ -246,6 +248,10 @@ data class FanScheduleRule(
             1 -> parts += "Gió thường"
             2 -> parts += "Gió ngủ"
         }
+        when (tempAutoAction) {
+            1 -> parts += "Bật theo nhiệt độ"
+            2 -> parts += "Tắt theo nhiệt độ"
+        }
         return if (parts.isEmpty()) "Không đổi trạng thái" else parts.joinToString(" · ")
     }
 
@@ -259,6 +265,7 @@ data class FanScheduleRule(
         put("fanLevel", fanLevel)
         put("swingAction", swingAction)
         put("modeAction", modeAction)
+        put("tempAutoAction", tempAutoAction)
     }
 
     companion object {
@@ -274,7 +281,8 @@ data class FanScheduleRule(
                 powerAction = obj.optInt("powerAction", 0).coerceIn(0, 2),
                 fanLevel = obj.optInt("fanLevel", 0).coerceIn(0, 7),
                 swingAction = obj.optInt("swingAction", 0).coerceIn(0, 2),
-                modeAction = obj.optInt("modeAction", 0).coerceIn(0, 2)
+                modeAction = obj.optInt("modeAction", 0).coerceIn(0, 2),
+                tempAutoAction = obj.optInt("tempAutoAction", 0).coerceIn(0, 2)
             )
         }
     }
@@ -316,6 +324,7 @@ data class SavedDeviceConfig(
     val tempMinC: Int = 24,
     val tempMaxC: Int = 34,
     val tempAutoOffBelowMin: Boolean = false,
+    val tempAutoOffThresholdC: Int = DEFAULT_AUTO_OFF_THRESHOLD_C,
     val tempRangeRules: List<TempRangeRule> = TempRangeRule.defaultRanges(),
     val tempComfortSensitivity: TempComfortSensitivity = TempComfortSensitivity.BALANCED,
     val smartTempSamples: List<SmartTempSample> = emptyList(),
@@ -334,6 +343,7 @@ data class SavedDeviceConfig(
 ) {
     companion object {
         const val DEFAULT_OTA_SOURCE = "Thuan20Vnx/LumiasF08Pro"
+        const val DEFAULT_AUTO_OFF_THRESHOLD_C = 24
     }
     val hasLanConfig: Boolean
         get() = localIp.isNotBlank() && tokenHex.length == 32 && did.isNotBlank()
@@ -441,6 +451,10 @@ class DevicePrefs(context: Context) {
             tempMinC = prefs.getInt(KEY_TEMP_MIN_C, 24).coerceIn(16, 35),
             tempMaxC = prefs.getInt(KEY_TEMP_MAX_C, 34).coerceIn(22, 45),
             tempAutoOffBelowMin = prefs.getBoolean(KEY_TEMP_AUTO_OFF, false),
+            tempAutoOffThresholdC = prefs.getInt(
+                KEY_TEMP_AUTO_OFF_THRESHOLD_C,
+                SavedDeviceConfig.DEFAULT_AUTO_OFF_THRESHOLD_C
+            ).coerceIn(16, 30),
             tempRangeRules = tempRangeRules,
             tempComfortSensitivity = TempComfortSensitivity.fromCode(
                 prefs.getString(KEY_TEMP_COMFORT_SENSITIVITY, "balanced")
@@ -506,6 +520,7 @@ class DevicePrefs(context: Context) {
             .putInt(KEY_TEMP_MIN_C, config.tempMinC.coerceIn(16, 35))
             .putInt(KEY_TEMP_MAX_C, config.tempMaxC.coerceIn(22, 45))
             .putBoolean(KEY_TEMP_AUTO_OFF, config.tempAutoOffBelowMin)
+            .putInt(KEY_TEMP_AUTO_OFF_THRESHOLD_C, config.tempAutoOffThresholdC.coerceIn(16, 30))
             .putString(KEY_TEMP_RANGE_RULES_JSON, tempRangesArr.toString())
             .putString(KEY_TEMP_COMFORT_SENSITIVITY, config.tempComfortSensitivity.code)
             .putString(KEY_SMART_TEMP_SAMPLES_JSON, smartSamplesArr.toString())
@@ -646,6 +661,7 @@ class DevicePrefs(context: Context) {
         private const val KEY_TEMP_MIN_C = "temp_min_c"
         private const val KEY_TEMP_MAX_C = "temp_max_c"
         private const val KEY_TEMP_AUTO_OFF = "temp_auto_off"
+        private const val KEY_TEMP_AUTO_OFF_THRESHOLD_C = "temp_auto_off_threshold_c"
         private const val KEY_TEMP_RANGE_RULES_JSON = "temp_range_rules_json"
         private const val KEY_TEMP_COMFORT_SENSITIVITY = "temp_comfort_sensitivity"
         private const val KEY_SMART_TEMP_SAMPLES_JSON = "smart_temp_samples_json"

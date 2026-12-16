@@ -83,6 +83,10 @@ class LumiasFanManager(
     private var manualTempOverrideTempC: Double? = null
     @Volatile
     private var manualTempOverrideBandId: String? = null
+    @Volatile
+    private var scheduleTempHoldActive: Boolean = false
+    @Volatile
+    private var lastScheduleCommandMs: Long = 0L
 
     init {
         restoreCloudSession(_config.value)
@@ -425,6 +429,9 @@ class LumiasFanManager(
         if (on && _config.value.timerOnEndEpochMs > 0L) {
             cancelTimerOn()
         }
+        if (!on) {
+            scheduleTempHoldActive = false
+        }
         // Re-evaluate MINIMAL background service (stops service when fan turns OFF if only tempAuto was on)
         syncBackgroundWorkState()
     }
@@ -515,6 +522,7 @@ class LumiasFanManager(
         val cfg = _config.value
         val snap = _snapshot.value
         val curTemp = snap.currentTempC
+        scheduleTempHoldActive = false
         manualTempOverrideAtMs = System.currentTimeMillis()
         manualTempOverrideTempC = curTemp
         manualTempOverrideBandId = if (curTemp != null && !cfg.tempSmartCurve) {
@@ -556,6 +564,7 @@ class LumiasFanManager(
         manualTempOverrideAtMs = 0L
         manualTempOverrideTempC = null
         manualTempOverrideBandId = null
+        scheduleTempHoldActive = false
     }
 
     fun stepFanLevel(delta: Int) {
@@ -746,6 +755,7 @@ class LumiasFanManager(
         minC: Int,
         maxC: Int,
         autoOffBelowMin: Boolean,
+        autoOffThresholdC: Int,
         cityName: String,
         lat: Double,
         lon: Double,
@@ -753,12 +763,14 @@ class LumiasFanManager(
     ) {
         val cleanMin = minC.coerceIn(16, 35)
         val cleanMax = maxC.coerceIn(cleanMin + 2, 45)
+        val cleanOffThresh = autoOffThresholdC.coerceIn(16, 30)
         val updated = _config.value.copy(
             tempAutoEnabled = enabled,
             tempSmartCurve = smartCurve,
             tempMinC = cleanMin,
             tempMaxC = cleanMax,
             tempAutoOffBelowMin = autoOffBelowMin,
+            tempAutoOffThresholdC = cleanOffThresh,
             tempCityName = cityName,
             tempLat = lat,
             tempLon = lon,
@@ -791,6 +803,22 @@ class LumiasFanManager(
             } else {
                 refreshTemperatureNow(applyToFan = true, forceImmediate = true)
             }
+        }
+        pushWidgets()
+    }
+
+    fun updateLocationFallbackConfig(useGps: Boolean, cityName: String, lat: Double, lon: Double) {
+        val updated = _config.value.copy(
+            tempUseGps = useGps,
+            tempCityName = cityName,
+            tempLat = lat,
+            tempLon = lon
+        )
+        prefs.save(updated)
+        _config.value = updated
+        appendLog("[Vị trí] ${if (useGps) "Ưu tiên GPS · Dự phòng: $cityName" else "Tỉnh/Thành: $cityName"}")
+        if (updated.qingpingMac.isBlank()) {
+            refreshTemperatureNow(applyToFan = updated.tempAutoEnabled, forceImmediate = false)
         }
         pushWidgets()
     }
@@ -1040,6 +1068,7 @@ class LumiasFanManager(
             tempC = tempC,
             autoOffBelowMin = cfg.tempAutoOffBelowMin,
             smartCurve = cfg.tempSmartCurve,
+            autoOffThresholdC = cfg.tempAutoOffThresholdC,
             customRanges = cfg.tempRangeRules,
             sensitivity = cfg.tempComfortSensitivity,
             smartSamples = cfg.smartTempSamples,
@@ -1048,6 +1077,12 @@ class LumiasFanManager(
             currentLevel = snap.fanLevel,
             useHysteresis = !forceImmediate
         )
+
+        // Schedule priority hold: when a timed HH:mm schedule explicitly set a fan level
+        // (e.g. 02:00 -> Level 1), NEVER override that speed level back via Auto-Temp!
+        if (!forceImmediate && scheduleTempHoldActive && result.shouldBeOn) {
+            return
+        }
 
         // Respect recent manual adjustment so Auto-Temp NEVER immediately fights the user
         if (!forceImmediate && manualTempOverrideAtMs > 0L) {
@@ -1135,9 +1170,55 @@ class LumiasFanManager(
                 }
             }
         }
-        if (props.isEmpty()) return
+        // Handle schedule-driven Temperature Auto ON/OFF action
+        var updatedCfgAfterTemp: SavedDeviceConfig? = null
+        if (rule.powerAction != 2 && rule.tempAutoAction in 1..2) {
+            val wantTempAuto = rule.tempAutoAction == 1
+            if (wantTempAuto && !targetPower && rule.powerAction == 0) {
+                // If user scheduled "Bật theo nhiệt độ" while fan was OFF, turn fan ON too
+                targetPower = true
+                props += Triple(LumiasProtocol.SIID_FAN, LumiasProtocol.PIID_POWER, true)
+            }
+            val newCfg = cfg.copy(tempAutoEnabled = wantTempAuto)
+            prefs.save(newCfg)
+            _config.value = newCfg
+            updatedCfgAfterTemp = newCfg
+            if (wantTempAuto) {
+                clearManualTempOverride()
+                appendLog("[Lịch ${rule.formatTime()}] Tự động BẬT chỉnh gió theo nhiệt độ")
+            } else {
+                appendLog("[Lịch ${rule.formatTime()}] Tự động TẮT chỉnh gió theo nhiệt độ")
+            }
+            syncForegroundServiceState()
+        }
 
-        lastControlCommandMs = System.currentTimeMillis()
+        if (props.isEmpty()) {
+            // Only tempAutoAction changed (fan was already ON): apply current temp immediately if turned ON
+            if (updatedCfgAfterTemp?.tempAutoEnabled == true) {
+                val curT = _snapshot.value.currentTempC
+                if (curT != null) {
+                    applyTempReadingToFan(curT, _snapshot.value.currentHumidityPct, _snapshot.value.tempSourceLabel, updatedCfgAfterTemp, forceImmediate = true)
+                } else {
+                    refreshTemperatureNow(applyToFan = true, forceImmediate = true)
+                }
+            }
+            pushWidgets()
+            return
+        }
+
+        val nowMs = System.currentTimeMillis()
+        lastControlCommandMs = nowMs
+        lastScheduleCommandMs = nowMs
+        // Never learn scheduled speed changes, and hold Auto-Temp so it doesn't revert the scheduled level
+        smartLearnJob?.cancel()
+        if (rule.powerAction == 2) {
+            scheduleTempHoldActive = false
+        } else if (rule.fanLevel in LumiasProtocol.MIN_LEVEL..LumiasProtocol.MAX_LEVEL) {
+            scheduleTempHoldActive = true
+            if (_config.value.tempAutoEnabled) {
+                appendLog("[Lịch ${rule.formatTime()}] Giữ cố định Cấp ${rule.fanLevel} (không học & không để Tự động nhiệt độ đổi lại số)")
+            }
+        }
         _snapshot.update {
             it.copy(
                 power = targetPower,
@@ -1147,6 +1228,10 @@ class LumiasFanManager(
             )
         }
         pushWidgets()
+
+        val shouldApplyTempAfterProps = updatedCfgAfterTemp?.tempAutoEnabled == true &&
+            rule.fanLevel !in LumiasProtocol.MIN_LEVEL..LumiasProtocol.MAX_LEVEL
+        val tempCfgToApply = updatedCfgAfterTemp
 
         scope.launch {
             if (cfg.hasLanConfig && props.size > 1) {
@@ -1173,6 +1258,14 @@ class LumiasFanManager(
                         )
                     }
                     appendLog("[Lịch ${rule.formatTime()}] ${rule.summaryText()} → OK")
+                    if (shouldApplyTempAfterProps && tempCfgToApply != null) {
+                        val curT = _snapshot.value.currentTempC
+                        if (curT != null) {
+                            applyTempReadingToFan(curT, _snapshot.value.currentHumidityPct, _snapshot.value.tempSourceLabel, tempCfgToApply, forceImmediate = true)
+                        } else {
+                            refreshTemperatureNow(applyToFan = true, forceImmediate = true)
+                        }
+                    }
                     pushWidgetsAsync()
                     return@launch
                 }
@@ -1187,6 +1280,14 @@ class LumiasFanManager(
                     actionLabel = "Lịch ${rule.formatTime()}",
                     alreadyOptimistic = true
                 )
+            }
+            if (shouldApplyTempAfterProps && tempCfgToApply != null) {
+                val curT = _snapshot.value.currentTempC
+                if (curT != null) {
+                    applyTempReadingToFan(curT, _snapshot.value.currentHumidityPct, _snapshot.value.tempSourceLabel, tempCfgToApply, forceImmediate = true)
+                } else {
+                    refreshTemperatureNow(applyToFan = true, forceImmediate = true)
+                }
             }
         }
     }
@@ -1562,10 +1663,16 @@ class LumiasFanManager(
                         appendLog("[LAN] Đồng bộ: ${if (updated.power) "BẬT Cấp ${updated.fanLevel}" else "TẮT"} · ${updated.mode.shortLabel}")
                     }
                     // Detect manual adjustment via physical fan button / IR remote -> learn from it!
+                    // Exclude recent schedule commands so scheduled level changes are NEVER learned.
+                    val nowPollMs = System.currentTimeMillis()
                     if (levelChanged && updated.power && prevSnap.power &&
-                        System.currentTimeMillis() - lastControlCommandMs > 8_000L
+                        nowPollMs - lastControlCommandMs > 8_000L &&
+                        nowPollMs - lastScheduleCommandMs > 15_000L
                     ) {
                         onManualFanLevelChanged(updated.fanLevel, fromRemote = true)
+                    }
+                    if (powerChanged && !updated.power) {
+                        scheduleTempHoldActive = false
                     }
                     if (powerChanged) syncBackgroundWorkState()
                     pushWidgets()

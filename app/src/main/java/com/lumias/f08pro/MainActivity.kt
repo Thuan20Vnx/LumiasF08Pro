@@ -190,14 +190,12 @@ fun LumiasF08ProApp(viewModel: FanViewModel) {
                         onResetTempRanges = viewModel::resetTempRangeRulesToDefault,
                         onSelectComfortSensitivity = viewModel::setTempComfortSensitivity,
                         onResetSmartLearning = viewModel::resetSmartTempLearning,
-                        onUpdateQingpingSync = viewModel::updateQingpingSyncConfig,
                         onRefreshTemp = viewModel::refreshTemperatureNow,
-                        onBindQingping = viewModel::bindQingpingSensor,
-                        onClearQingping = viewModel::clearQingpingSensor,
                         onEnableKeepAlive = { viewModel.setKeepAlive247(true) }
                     )
 
                     2 -> SettingsScreen(
+                        snapshot = snapshot,
                         config = config,
                         logs = logs,
                         otaState = otaState,
@@ -225,6 +223,11 @@ fun LumiasF08ProApp(viewModel: FanViewModel) {
                         onSelectKeepAliveMode = viewModel::setKeepAliveMode,
                         onSelectThemeMode = viewModel::setThemeMode,
                         onSelectBackgroundPreset = viewModel::setBackgroundPreset,
+                        onUpdateQingpingSync = viewModel::updateQingpingSyncConfig,
+                        onBindQingping = viewModel::bindQingpingSensor,
+                        onClearQingping = viewModel::clearQingpingSensor,
+                        onUpdateLocationFallback = viewModel::updateLocationFallbackConfig,
+                        onRefreshTemp = viewModel::refreshTemperatureNow,
                         onRefreshLogs = viewModel::refreshNow,
                         onClearLogs = viewModel::clearLogs,
                         onSaveOtaConfig = viewModel::saveOtaConfig,

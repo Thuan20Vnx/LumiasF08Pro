@@ -390,17 +390,14 @@ object TemperatureService {
         currentPower: Boolean? = null,
         currentLevel: Int? = null,
         useHysteresis: Boolean = false,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        autoOffThresholdC: Int = 24
     ): TempTargetResult {
         if (smartCurve) {
             val (effectiveTemp, isNight) = computeEffectiveTemp(tempC, humidityPct, hourOfDay)
-            val offThreshold = when (sensitivity) {
-                TempComfortSensitivity.GENTLE -> 24.0
-                TempComfortSensitivity.BALANCED -> 23.0
-                TempComfortSensitivity.STRONG -> 22.0
-            }
-            // Compare actual measured room temperature against the displayed off-threshold
-            // so night offset (-1.2°C) never falsely turns off the fan above the user's chosen °C.
+            val offThreshold = autoOffThresholdC.coerceIn(16, 30).toDouble()
+            // Compare actual measured room temperature against the user's chosen off-threshold
+            // so night offset (-1.2°C) never falsely turns off the fan above the chosen °C.
             if (autoOffBelowMin && tempC < offThreshold) {
                 return TempTargetResult(shouldBeOn = false, targetLevel = 1)
             }

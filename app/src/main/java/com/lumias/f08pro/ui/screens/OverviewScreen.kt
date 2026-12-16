@@ -317,18 +317,33 @@ fun OverviewScreen(
                                     modifier = Modifier.clickable(onClick = onOpenTimerTab)
                                 )
                             }
-                            activeRules.take(2).forEach { rule ->
+                            if (activeRules.isNotEmpty()) {
+                                val cal = java.util.Calendar.getInstance()
+                                val nowMins = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+                                val sortedByTime = activeRules.sortedBy { it.hour * 60 + it.minute }
+                                val nextRule = sortedByTime.firstOrNull { (it.hour * 60 + it.minute) > nowMins }
+                                    ?: sortedByTime.first()
+                                val shortAction = when {
+                                    nextRule.powerAction == 2 -> "Tắt"
+                                    nextRule.tempAutoAction == 1 -> "Theo nhiệt độ"
+                                    nextRule.fanLevel in 1..7 -> "Cấp ${nextRule.fanLevel}"
+                                    nextRule.tempAutoAction == 2 -> "Tắt nhiệt độ"
+                                    nextRule.powerAction == 1 -> "Bật"
+                                    nextRule.swingAction == 1 -> "Đảo gió"
+                                    nextRule.swingAction == 2 -> "Tắt đảo"
+                                    nextRule.modeAction == 2 -> "Gió ngủ"
+                                    nextRule.modeAction == 1 -> "Gió thường"
+                                    else -> "Lịch"
+                                }
+                                val ruleLabel = if (activeRules.size == 1) {
+                                    "${nextRule.formatTime()} · $shortAction"
+                                } else {
+                                    "Kế tiếp ${nextRule.formatTime()} ($shortAction) · +${activeRules.size - 1}"
+                                }
                                 GlassPillBadge(
-                                    text = "${rule.formatTime()} · ${rule.summaryText()}",
+                                    text = ruleLabel,
                                     accentColor = LumiasColors.AppleBlue,
                                     dotColor = LumiasColors.AppleBlue,
-                                    modifier = Modifier.clickable(onClick = onOpenTimerTab)
-                                )
-                            }
-                            if (activeRules.size > 2) {
-                                GlassPillBadge(
-                                    text = "+${activeRules.size - 2} lịch khác",
-                                    accentColor = LumiasColors.AppleBlue,
                                     modifier = Modifier.clickable(onClick = onOpenTimerTab)
                                 )
                             }
@@ -342,7 +357,7 @@ fun OverviewScreen(
                             }
                             if (config.tempAutoEnabled) {
                                 val tLabel = snapshot.currentTempC?.let {
-                                    String.format(Locale.US, "Theo nhiệt độ (%.1f°C)", it)
+                                    String.format(Locale.US, "Nhiệt độ · %.1f°C", it)
                                 } ?: if (config.tempSmartCurve) {
                                     "Nhiệt độ thông minh"
                                 } else {

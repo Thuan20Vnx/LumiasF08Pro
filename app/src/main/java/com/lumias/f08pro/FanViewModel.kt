@@ -131,11 +131,16 @@ class FanViewModel(application: Application) : AndroidViewModel(application) {
         minC: Int,
         maxC: Int,
         autoOffBelowMin: Boolean,
+        autoOffThresholdC: Int,
         cityName: String,
         lat: Double,
         lon: Double,
         useGps: Boolean
-    ) = fanManager.updateTempAutoConfig(enabled, smartCurve, minC, maxC, autoOffBelowMin, cityName, lat, lon, useGps)
+    ) = fanManager.updateTempAutoConfig(
+        enabled, smartCurve, minC, maxC, autoOffBelowMin, autoOffThresholdC, cityName, lat, lon, useGps
+    )
+    fun updateLocationFallbackConfig(useGps: Boolean, cityName: String, lat: Double, lon: Double) =
+        fanManager.updateLocationFallbackConfig(useGps, cityName, lat, lon)
     fun updateQingpingSyncConfig(mode: QingpingSyncMode, intervalMinutes: Int) =
         fanManager.updateQingpingSyncConfig(mode, intervalMinutes)
     fun refreshTemperatureNow() = fanManager.refreshTemperatureNow(forceImmediate = true)

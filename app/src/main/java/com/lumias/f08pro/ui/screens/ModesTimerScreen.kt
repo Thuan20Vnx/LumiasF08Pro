@@ -1,17 +1,13 @@
 package com.lumias.f08pro.ui.screens
 
-import android.Manifest
 import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -20,6 +16,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Air
@@ -46,10 +43,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeviceThermostat
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -60,7 +55,6 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -76,12 +70,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -89,12 +84,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumias.f08pro.data.FanScheduleRule
-import com.lumias.f08pro.data.QingpingSyncMode
 import com.lumias.f08pro.data.SavedDeviceConfig
 import com.lumias.f08pro.data.TempComfortSensitivity
 import com.lumias.f08pro.data.TempRangeRule
-import com.lumias.f08pro.network.QingpingBleScanner
-import com.lumias.f08pro.network.QingpingReading
 import com.lumias.f08pro.network.TemperatureService
 import com.lumias.f08pro.protocol.FanMode
 import com.lumias.f08pro.protocol.FanSnapshot
@@ -104,7 +96,6 @@ import com.lumias.f08pro.ui.components.GlassPillBadge
 import com.lumias.f08pro.ui.components.StickyFadeHeaderScaffold
 import com.lumias.f08pro.ui.theme.LocalLumiasPalette
 import com.lumias.f08pro.ui.theme.LumiasColors
-import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -132,6 +123,7 @@ fun ModesTimerScreen(
         minC: Int,
         maxC: Int,
         autoOffBelowMin: Boolean,
+        autoOffThresholdC: Int,
         cityName: String,
         lat: Double,
         lon: Double,
@@ -142,68 +134,13 @@ fun ModesTimerScreen(
     onResetTempRanges: () -> Unit,
     onSelectComfortSensitivity: (TempComfortSensitivity) -> Unit,
     onResetSmartLearning: () -> Unit,
-    onUpdateQingpingSync: (mode: QingpingSyncMode, intervalMinutes: Int) -> Unit,
     onRefreshTemp: () -> Unit,
-    onBindQingping: (mac: String, name: String, tempC: Double?, humidityPct: Double?, batteryPct: Int?) -> Unit,
-    onClearQingping: () -> Unit,
     onEnableKeepAlive: () -> Unit
 ) {
     val p = LocalLumiasPalette.current
     val context = LocalContext.current
     val view = LocalView.current
-    val scope = rememberCoroutineScope()
     fun haptic() = view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-
-    var bleScanning by remember { mutableStateOf(false) }
-    var bleFoundList by remember { mutableStateOf<List<QingpingReading>>(emptyList()) }
-    var bleStatusMsg by remember { mutableStateOf<String?>(null) }
-
-    fun launchQingpingScan() {
-        if (!QingpingBleScanner.isBluetoothEnabled(context)) {
-            bleStatusMsg = "Hãy bật Bluetooth trên điện thoại trước khi quét đồng hồ Qingping."
-            return
-        }
-        bleScanning = true
-        bleStatusMsg = "Đang quét sóng BLE từ đồng hồ Qingping (7 giây)…"
-        bleFoundList = emptyList()
-        scope.launch {
-            val found = QingpingBleScanner.scanSensors(
-                context = context,
-                durationMs = 7_500L,
-                onLiveUpdate = { list -> bleFoundList = list }
-            )
-            bleFoundList = found
-            bleScanning = false
-            bleStatusMsg = if (found.isEmpty()) {
-                "Chưa thấy đồng hồ Qingping gần đây. Đảm bảo đồng hồ ở gần điện thoại (< 8m)."
-            } else {
-                "Tìm thấy ${found.size} cảm biến BLE — chạm vào để liên kết."
-            }
-        }
-    }
-
-    val blePermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { granted ->
-        if (granted.values.all { it }) {
-            launchQingpingScan()
-        } else {
-            bleStatusMsg = "Cần cấp quyền Thiết bị ở gần (Bluetooth) để đọc nhiệt độ/độ ẩm từ đồng hồ Qingping."
-        }
-    }
-
-    fun requestAndScanQingping() {
-        if (QingpingBleScanner.hasBlePermissions(context)) {
-            launchQingpingScan()
-        } else {
-            val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-            } else {
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-            }
-            blePermissionLauncher.launch(perms)
-        }
-    }
 
     var customMinutes by remember { mutableFloatStateOf(60f) }
     var countdownModeIsOn by remember { mutableStateOf(false) } // false = Tự tắt, true = Tự bật
@@ -217,17 +154,18 @@ fun ModesTimerScreen(
     var editingTempRange by remember { mutableStateOf<TempRangeRule?>(null) }
     var showResetSmartLearnConfirm by remember { mutableStateOf(false) }
     var showResetTempRangesConfirm by remember { mutableStateOf(false) }
+    var showSmartLearnInfo by remember { mutableStateOf(false) }
 
     // Temp auto local state
     var tempSmartCurve by remember(config.tempSmartCurve) { mutableStateOf(config.tempSmartCurve) }
-    var tempMin by remember(config.tempMinC) { mutableIntStateOf(config.tempMinC) }
-    var tempMax by remember(config.tempMaxC) { mutableIntStateOf(config.tempMaxC) }
+    val tempMin = config.tempMinC
+    val tempMax = config.tempMaxC
     var tempAutoOff by remember(config.tempAutoOffBelowMin) { mutableStateOf(config.tempAutoOffBelowMin) }
-    var tempUseGps by remember(config.tempUseGps) { mutableStateOf(config.tempUseGps) }
-    var tempCity by remember(config.tempCityName) { mutableStateOf(config.tempCityName) }
-    var tempLat by remember(config.tempLat) { mutableStateOf(config.tempLat) }
-    var tempLon by remember(config.tempLon) { mutableStateOf(config.tempLon) }
-    var showLocationSection by remember { mutableStateOf(false) }
+    var tempAutoOffThresh by remember(config.tempAutoOffThresholdC) { mutableIntStateOf(config.tempAutoOffThresholdC) }
+    val tempUseGps = config.tempUseGps
+    val tempCity = config.tempCityName
+    val tempLat = config.tempLat
+    val tempLon = config.tempLon
 
     val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     val isBatteryIgnored = pm.isIgnoringBatteryOptimizations(context.packageName)
@@ -437,7 +375,7 @@ fun ModesTimerScreen(
                                     onCancel = {
                                         haptic()
                                         onUpdateTempAuto(
-                                            false, tempSmartCurve, tempMin, tempMax, tempAutoOff, tempCity, tempLat, tempLon, tempUseGps
+                                            false, tempSmartCurve, tempMin, tempMax, tempAutoOff, tempAutoOffThresh, tempCity, tempLat, tempLon, tempUseGps
                                         )
                                     }
                                 )
@@ -1020,11 +958,15 @@ fun ModesTimerScreen(
                                 }
                             }
 
-                            // TAB 3: Chỉnh gió tự động theo nhiệt độ (Qingping BLE + Open-Meteo)
+                            // TAB 3: Chỉnh gió tự động theo nhiệt độ
                             else -> {
-                                fun saveTemp(enabled: Boolean = config.tempAutoEnabled) {
+                                fun saveTemp(
+                                    enabled: Boolean = config.tempAutoEnabled,
+                                    offEnabled: Boolean = tempAutoOff,
+                                    offThreshC: Int = tempAutoOffThresh
+                                ) {
                                     onUpdateTempAuto(
-                                        enabled, tempSmartCurve, tempMin, tempMax, tempAutoOff, tempCity, tempLat, tempLon, tempUseGps
+                                        enabled, tempSmartCurve, tempMin, tempMax, offEnabled, offThreshC, tempCity, tempLat, tempLon, tempUseGps
                                     )
                                 }
 
@@ -1054,7 +996,7 @@ fun ModesTimerScreen(
                                             checked = config.tempAutoEnabled,
                                             onCheckedChange = { en ->
                                                 haptic()
-                                                saveTemp(en)
+                                                saveTemp(enabled = en)
                                             }
                                         )
                                     }
@@ -1084,6 +1026,7 @@ fun ModesTimerScreen(
                                                         tempC = t,
                                                         autoOffBelowMin = tempAutoOff,
                                                         smartCurve = tempSmartCurve,
+                                                        autoOffThresholdC = tempAutoOffThresh,
                                                         customRanges = config.tempRangeRules,
                                                         sensitivity = config.tempComfortSensitivity,
                                                         smartSamples = config.smartTempSamples,
@@ -1106,7 +1049,7 @@ fun ModesTimerScreen(
                                                 )
                                                 val battStr = snapshot.sensorBatteryPct?.let { " · Pin $it%" }.orEmpty()
                                                 Text(
-                                                    text = "Nguồn: ${snapshot.tempSourceLabel.ifBlank { if (config.qingpingMac.isNotBlank()) config.qingpingName else if (tempUseGps) "GPS / $tempCity" else tempCity }}$battStr",
+                                                    text = "Nguồn: ${snapshot.tempSourceLabel.ifBlank { if (config.qingpingMac.isNotBlank()) config.qingpingName else if (tempUseGps) "GPS / $tempCity" else tempCity }}$battStr · Đổi cảm biến trong Cài đặt",
                                                     color = p.muted,
                                                     fontSize = 11.sp
                                                 )
@@ -1122,247 +1065,6 @@ fun ModesTimerScreen(
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Icon(Icons.Rounded.Refresh, "Đo ngay", tint = LumiasColors.AppleBlue, modifier = Modifier.size(18.dp))
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Qingping Bluetooth Alarm Clock (CGD1) BLE Sensor Card + Sync Frequency Selector
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = p.softBlueSurface.copy(alpha = if (p.isDark) 0.7f else 0.65f),
-                                        border = BorderStroke(1.dp, LumiasColors.AppleBlue.copy(alpha = 0.25f)),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    Icon(Icons.AutoMirrored.Rounded.BluetoothSearching, null, tint = LumiasColors.AppleBlue, modifier = Modifier.size(18.dp))
-                                                    Column {
-                                                        Text(
-                                                            text = if (config.qingpingMac.isNotBlank()) config.qingpingName.ifBlank { "Đồng hồ Qingping" }
-                                                            else "Đồng hồ Qingping Bluetooth",
-                                                            color = p.ink,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                        Text(
-                                                            text = if (config.qingpingMac.isNotBlank()) "MAC: ${config.qingpingMac} · Đọc trực tiếp BLE"
-                                                            else "Đọc nhiệt độ & độ ẩm phòng không cần kết nối mạng",
-                                                            color = p.muted,
-                                                            fontSize = 11.sp
-                                                        )
-                                                    }
-                                                }
-                                                if (config.qingpingMac.isNotBlank()) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(50),
-                                                        color = LumiasColors.CoralAlert.copy(alpha = 0.14f),
-                                                        onClick = {
-                                                            haptic()
-                                                            onClearQingping()
-                                                        }
-                                                    ) {
-                                                        Text(
-                                                            text = "Hủy",
-                                                            color = LumiasColors.CoralAlert,
-                                                            fontSize = 11.5.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-
-                                            // BLE Sync Frequency Controls when Qingping is linked
-                                            if (config.qingpingMac.isNotBlank()) {
-                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    Text(
-                                                        text = "Tần suất cập nhật Bluetooth",
-                                                        color = p.ink,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .height(36.dp)
-                                                            .clip(RoundedCornerShape(11.dp))
-                                                            .background(p.cardBg)
-                                                            .padding(3.dp),
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
-                                                        QingpingSyncMode.entries.forEach { sm ->
-                                                            val sel = config.qingpingSyncMode == sm
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .weight(1f)
-                                                                    .fillMaxSize()
-                                                                    .clip(RoundedCornerShape(8.dp))
-                                                                    .background(if (sel) LumiasColors.AppleBlue else Color.Transparent)
-                                                                    .clickable {
-                                                                        haptic()
-                                                                        onUpdateQingpingSync(sm, config.qingpingIntervalMinutes)
-                                                                    },
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Text(
-                                                                    text = sm.label,
-                                                                    color = if (sel) Color.White else p.muted,
-                                                                    fontSize = 11.5.sp,
-                                                                    fontWeight = FontWeight.SemiBold
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-
-                                                    Text(
-                                                        text = when (config.qingpingSyncMode) {
-                                                            QingpingSyncMode.AUTO -> "Tự động: 3 phút/lần khi đang mở hoặc tự chỉnh gió, 10 phút/lần ở chế độ nền."
-                                                            QingpingSyncMode.LIVE -> "Luôn đọc liên tục theo thời gian thực (~2 giây/lần, phản hồi tức thì nhưng tốn pin hơn)."
-                                                            QingpingSyncMode.INTERVAL -> {
-                                                                val m = config.qingpingIntervalMinutes
-                                                                val lbl = if (m >= 60) "${m / 60} giờ" else "$m phút"
-                                                                "Đọc xen kẽ mỗi $lbl một lần để tiết kiệm pin đồng hồ và điện thoại."
-                                                            }
-                                                        },
-                                                        color = p.muted,
-                                                        fontSize = 11.sp,
-                                                        lineHeight = 15.sp
-                                                    )
-
-                                                    AnimatedVisibility(visible = config.qingpingSyncMode == QingpingSyncMode.INTERVAL) {
-                                                        val intervals = listOf(
-                                                            1 to "1p",
-                                                            3 to "3p",
-                                                            5 to "5p",
-                                                            15 to "15p",
-                                                            30 to "30p",
-                                                            60 to "1 giờ",
-                                                            120 to "2 giờ"
-                                                        )
-                                                        FlowRow(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                                        ) {
-                                                            intervals.forEach { (mins, lbl) ->
-                                                                val sel = config.qingpingIntervalMinutes == mins
-                                                                Surface(
-                                                                    shape = RoundedCornerShape(50),
-                                                                    color = if (sel) LumiasColors.AppleBlue else p.cardBg,
-                                                                    onClick = {
-                                                                        haptic()
-                                                                        onUpdateQingpingSync(QingpingSyncMode.INTERVAL, mins)
-                                                                    }
-                                                                ) {
-                                                                    Text(
-                                                                        text = lbl,
-                                                                        color = if (sel) Color.White else p.ink,
-                                                                        fontSize = 11.5.sp,
-                                                                        fontWeight = FontWeight.SemiBold,
-                                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            Button(
-                                                onClick = {
-                                                    haptic()
-                                                    requestAndScanQingping()
-                                                },
-                                                enabled = !bleScanning,
-                                                shape = RoundedCornerShape(12.dp),
-                                                colors = ButtonDefaults.buttonColors(containerColor = LumiasColors.AppleBlue),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                if (bleScanning) {
-                                                    CircularProgressIndicator(
-                                                        color = Color.White,
-                                                        strokeWidth = 2.dp,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    Spacer(Modifier.size(8.dp))
-                                                    Text("Đang quét đồng hồ Qingping…", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                                } else {
-                                                    Icon(Icons.AutoMirrored.Rounded.BluetoothSearching, null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.size(6.dp))
-                                                    Text(
-                                                        if (config.qingpingMac.isNotBlank()) "Quét lại cảm biến Qingping"
-                                                        else "Quét đồng hồ Qingping gần đây",
-                                                        fontSize = 12.5.sp,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                }
-                                            }
-
-                                            bleStatusMsg?.let { msg ->
-                                                Text(
-                                                    text = msg,
-                                                    color = p.muted,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 15.sp
-                                                )
-                                            }
-
-                                            if (bleFoundList.isNotEmpty()) {
-                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    bleFoundList.forEach { dev ->
-                                                        Surface(
-                                                            shape = RoundedCornerShape(12.dp),
-                                                            color = p.cardBg,
-                                                            border = BorderStroke(1.dp, p.cardBorder),
-                                                            onClick = {
-                                                                haptic()
-                                                                onBindQingping(dev.mac, dev.name, dev.tempC, dev.humidityPct, dev.batteryPct)
-                                                                bleStatusMsg = "Đã liên kết ${dev.name}!"
-                                                                bleFoundList = emptyList()
-                                                            },
-                                                            modifier = Modifier.fillMaxWidth()
-                                                        ) {
-                                                            Row(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                                verticalAlignment = Alignment.CenterVertically
-                                                            ) {
-                                                                Column(modifier = Modifier.weight(1f)) {
-                                                                    Text(dev.name, color = p.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                                                    Text("${dev.mac} · ${dev.rssi} dBm", color = p.muted, fontSize = 10.5.sp)
-                                                                }
-                                                                val readingBadge = when {
-                                                                    dev.tempC != null -> buildString {
-                                                                        append(String.format(Locale.US, "%.1f°C", dev.tempC))
-                                                                        dev.humidityPct?.let { append(String.format(Locale.US, " · %.0f%%", it)) }
-                                                                    }
-                                                                    dev.isConnectedGatt -> "Đang kết nối BLE"
-                                                                    dev.isEncryptedOnly -> "MiBeacon mã hóa"
-                                                                    else -> "Chạm để kết nối"
-                                                                }
-                                                                GlassPillBadge(
-                                                                    text = readingBadge,
-                                                                    accentColor = if (dev.tempC != null || dev.isConnectedGatt) LumiasColors.EmeraldActive else LumiasColors.AmberCaution
-                                                                )
-                                                            }
-                                                        }
-                                                    }
                                                 }
                                             }
                                         }
@@ -1526,10 +1228,25 @@ fun ModesTimerScreen(
                                                                 text = if (learnSummary.sampleCount > 0)
                                                                     "Tự học thói quen · ${learnSummary.sampleCount} lần"
                                                                 else
-                                                                    "Tự học theo thói quen của bạn",
+                                                                    "Tự học theo thói quen",
                                                                 color = p.ink,
                                                                 fontSize = 12.5.sp,
-                                                                fontWeight = FontWeight.Bold
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f, fill = false)
+                                                            )
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Info,
+                                                                contentDescription = "Xem mô tả tự học",
+                                                                tint = if (showSmartLearnInfo) LumiasColors.AppleBlue else p.muted,
+                                                                modifier = Modifier
+                                                                    .size(17.dp)
+                                                                    .clip(CircleShape)
+                                                                    .clickable {
+                                                                        haptic()
+                                                                        showSmartLearnInfo = !showSmartLearnInfo
+                                                                    }
                                                             )
                                                         }
                                                         if (learnSummary.sampleCount > 0) {
@@ -1552,16 +1269,23 @@ fun ModesTimerScreen(
                                                         }
                                                     }
 
-                                                    Text(
-                                                        text = if (learnSummary.sampleCount > 0) {
-                                                            "${learnSummary.trendLabel}. Khi bạn chỉnh quạt thủ công, app giữ nguyên mức bạn chọn và tự học để lần sau phù hợp hơn (không nhảy ngược lại)."
-                                                        } else {
-                                                            "Khi bạn tự tăng/giảm cấp gió (trên app hoặc remote), app sẽ ghi nhớ thói quen ở nhiệt độ đó và KHÔNG ép nhảy lại mức cũ."
-                                                        },
-                                                        color = p.muted,
-                                                        fontSize = 11.sp,
-                                                        lineHeight = 15.5.sp
-                                                    )
+                                                    if (learnSummary.sampleCount > 0) {
+                                                        Text(
+                                                            text = learnSummary.trendLabel,
+                                                            color = LumiasColors.EmeraldActive,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+
+                                                    AnimatedVisibility(visible = showSmartLearnInfo) {
+                                                        Text(
+                                                            text = "Khi bạn tự tăng/giảm cấp gió (trên app, widget hoặc remote), app sẽ ghi nhớ thói quen ở nhiệt độ đó và KHÔNG ép nhảy lại mức cũ. Các thay đổi theo Lịch hẹn giờ sẽ KHÔNG bị học và được giữ cố định đúng cấp gió bạn đã hẹn.",
+                                                            color = p.muted,
+                                                            fontSize = 11.sp,
+                                                            lineHeight = 15.5.sp
+                                                        )
+                                                    }
 
                                                     // Mini live preview across 4 reference temperatures
                                                     Row(
@@ -1606,29 +1330,115 @@ fun ModesTimerScreen(
                                                 }
                                             }
 
-                                            // Auto-off below cool threshold toggle (Smart Auto only, avoiding conflict with custom ranges)
-                                            val offThresh = when (config.tempComfortSensitivity) {
-                                                TempComfortSensitivity.GENTLE -> 24
-                                                TempComfortSensitivity.BALANCED -> 23
-                                                TempComfortSensitivity.STRONG -> 22
-                                            }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text("Tự tắt khi mát hơn ${offThresh}°C", color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                                                    Text("Tiết kiệm điện & tránh lạnh về đêm", color = p.muted, fontSize = 11.5.sp)
-                                                }
-                                                AppleSwitch(
-                                                    checked = tempAutoOff,
-                                                    onCheckedChange = {
-                                                        haptic()
-                                                        tempAutoOff = it
-                                                        saveTemp()
+                                            // Auto-off below customizable temperature (default 24°C + Reset button)
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text("Tự tắt khi mát hơn ${tempAutoOffThresh}°C", color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                                        Text("Tiết kiệm điện & tránh lạnh về đêm", color = p.muted, fontSize = 11.5.sp)
                                                     }
-                                                )
+                                                    AppleSwitch(
+                                                        checked = tempAutoOff,
+                                                        onCheckedChange = { en ->
+                                                            haptic()
+                                                            tempAutoOff = en
+                                                            saveTemp(offEnabled = en)
+                                                        }
+                                                    )
+                                                }
+
+                                                AnimatedVisibility(visible = tempAutoOff) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = p.subtleSurface,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                                modifier = Modifier.weight(1f)
+                                                            ) {
+                                                                Text(
+                                                                    text = "Ngưỡng tự tắt",
+                                                                    color = p.muted,
+                                                                    fontSize = 12.sp,
+                                                                    fontWeight = FontWeight.SemiBold
+                                                                )
+                                                                if (tempAutoOffThresh != SavedDeviceConfig.DEFAULT_AUTO_OFF_THRESHOLD_C) {
+                                                                    Surface(
+                                                                        shape = RoundedCornerShape(50),
+                                                                        color = p.softBlueSurface,
+                                                                        onClick = {
+                                                                            haptic()
+                                                                            tempAutoOffThresh = SavedDeviceConfig.DEFAULT_AUTO_OFF_THRESHOLD_C
+                                                                            saveTemp(offThreshC = SavedDeviceConfig.DEFAULT_AUTO_OFF_THRESHOLD_C)
+                                                                        }
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "Đặt lại",
+                                                                            color = LumiasColors.AppleBlue,
+                                                                            fontSize = 10.5.sp,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                Surface(
+                                                                    shape = CircleShape,
+                                                                    color = p.cardBg,
+                                                                    onClick = {
+                                                                        haptic()
+                                                                        val next = (tempAutoOffThresh - 1).coerceAtLeast(16)
+                                                                        tempAutoOffThresh = next
+                                                                        saveTemp(offThreshC = next)
+                                                                    },
+                                                                    modifier = Modifier.size(30.dp)
+                                                                ) {
+                                                                    Box(contentAlignment = Alignment.Center) {
+                                                                        Icon(Icons.Rounded.Remove, null, tint = p.ink, modifier = Modifier.size(15.dp))
+                                                                    }
+                                                                }
+                                                                Text(
+                                                                    text = "${tempAutoOffThresh}°C",
+                                                                    color = LumiasColors.AppleBlue,
+                                                                    fontSize = 15.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                                Surface(
+                                                                    shape = CircleShape,
+                                                                    color = p.cardBg,
+                                                                    onClick = {
+                                                                        haptic()
+                                                                        val next = (tempAutoOffThresh + 1).coerceAtMost(30)
+                                                                        tempAutoOffThresh = next
+                                                                        saveTemp(offThreshC = next)
+                                                                    },
+                                                                    modifier = Modifier.size(30.dp)
+                                                                ) {
+                                                                    Box(contentAlignment = Alignment.Center) {
+                                                                        Icon(Icons.Rounded.Add, null, tint = p.ink, modifier = Modifier.size(15.dp))
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         } else {
                                             // CUSTOM TEMPERATURE RANGES LIST (with conflict-free management)
@@ -1782,102 +1592,6 @@ fun ModesTimerScreen(
                                             }
                                         }
                                     }
-
-                                    // Collapsible GPS & Fallback City section (hidden by default for clean UI)
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = p.subtleSurface,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable { showLocationSection = !showLocationSection },
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    Icon(Icons.Rounded.LocationOn, null, tint = LumiasColors.AppleBlue, modifier = Modifier.size(18.dp))
-                                                    Column {
-                                                        Text("Địa điểm GPS & Dự phòng", color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                                        Text(
-                                                            text = if (tempUseGps) "GPS · Dự phòng: $tempCity" else "Tỉnh/Thành: $tempCity",
-                                                            color = p.muted,
-                                                            fontSize = 11.sp
-                                                        )
-                                                    }
-                                                }
-                                                Icon(
-                                                    imageVector = if (showLocationSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                                    contentDescription = null,
-                                                    tint = p.muted,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-
-                                            AnimatedVisibility(visible = showLocationSection) {
-                                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text("Ưu tiên vị trí GPS máy", color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                                            Text("Dùng khi không có đồng hồ Bluetooth", color = p.muted, fontSize = 11.sp)
-                                                        }
-                                                        AppleSwitch(
-                                                            checked = tempUseGps,
-                                                            onCheckedChange = {
-                                                                haptic()
-                                                                tempUseGps = it
-                                                                saveTemp()
-                                                            }
-                                                        )
-                                                    }
-
-                                                    FlowRow(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                                    ) {
-                                                        TemperatureService.VN_CITIES.forEach { city ->
-                                                            val sel = tempCity == city.name
-                                                            Surface(
-                                                                shape = RoundedCornerShape(50),
-                                                                color = if (sel) LumiasColors.AppleBlue else p.cardBg,
-                                                                onClick = {
-                                                                    haptic()
-                                                                    tempCity = city.name
-                                                                    tempLat = city.lat
-                                                                    tempLon = city.lon
-                                                                    saveTemp()
-                                                                    onRefreshTemp()
-                                                                }
-                                                            ) {
-                                                                Text(
-                                                                    text = city.name,
-                                                                    color = if (sel) Color.White else p.ink,
-                                                                    fontSize = 11.5.sp,
-                                                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -1897,6 +1611,7 @@ fun ModesTimerScreen(
         var fanLevel by remember(initial.id) { mutableIntStateOf(initial.fanLevel) }
         var swingAction by remember(initial.id) { mutableIntStateOf(initial.swingAction) }
         var modeAction by remember(initial.id) { mutableIntStateOf(initial.modeAction) }
+        var tempAutoAction by remember(initial.id) { mutableIntStateOf(initial.tempAutoAction) }
 
         ModalBottomSheet(
             onDismissRequest = { editingRule = null },
@@ -1906,6 +1621,7 @@ fun ModesTimerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1989,6 +1705,7 @@ fun ModesTimerScreen(
                                             fanLevel = 0
                                             swingAction = 0
                                             modeAction = 0
+                                            tempAutoAction = 0
                                         }
                                     },
                                 contentAlignment = Alignment.Center
@@ -2015,6 +1732,9 @@ fun ModesTimerScreen(
                                         .clickable {
                                             haptic()
                                             fanLevel = lvl
+                                            if (lvl in 1..7 && tempAutoAction == 1) {
+                                                tempAutoAction = 0
+                                            }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -2071,6 +1791,39 @@ fun ModesTimerScreen(
                             }
                         }
                     }
+
+                    // 5. Chỉnh gió theo nhiệt độ (Bật / Tắt tự động nhiệt độ theo giờ)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Chỉnh gió theo nhiệt độ", color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0 to "Giữ nguyên", 1 to "Bật nhiệt độ", 2 to "Tắt nhiệt độ").forEach { (code, label) ->
+                                val sel = tempAutoAction == code
+                                val activeBg = when (code) {
+                                    1 -> LumiasColors.AmberCaution
+                                    2 -> LumiasColors.CoralAlert
+                                    else -> LumiasColors.AppleBlue
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (sel) activeBg else p.subtleSurface)
+                                        .clickable {
+                                            haptic()
+                                            tempAutoAction = code
+                                            if (code == 1) {
+                                                // Avoid conflict between fixed speed & auto temp
+                                                fanLevel = 0
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(label, color = if (sel) Color.White else p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Button(
@@ -2085,10 +1838,13 @@ fun ModesTimerScreen(
                             powerAction = powerAction,
                             fanLevel = fanLevel,
                             swingAction = swingAction,
-                            modeAction = modeAction
+                            modeAction = modeAction,
+                            tempAutoAction = tempAutoAction
                         )
-                        if (saved.powerAction == 0 && saved.fanLevel == 0 && saved.swingAction == 0 && saved.modeAction == 0) {
-                            Toast.makeText(context, "Hãy chọn ít nhất 1 hành động (Bật/Tắt, Cấp gió hoặc Đảo gió)", Toast.LENGTH_SHORT).show()
+                        if (saved.powerAction == 0 && saved.fanLevel == 0 && saved.swingAction == 0 &&
+                            saved.modeAction == 0 && saved.tempAutoAction == 0
+                        ) {
+                            Toast.makeText(context, "Hãy chọn ít nhất 1 hành động (Bật/Tắt, Cấp gió, Đảo gió hoặc Nhiệt độ)", Toast.LENGTH_SHORT).show()
                         } else {
                             onUpsertScheduleRule(saved)
                             editingRule = null
@@ -2547,10 +2303,19 @@ private fun ActiveAutomationChip(
     accent: Color,
     onCancel: () -> Unit
 ) {
+    val p = LocalLumiasPalette.current
+    val baseFill = if (p.isDark) Color(0xE0111A2B) else Color(0xEBFFFFFF)
+    val chipBg = accent.copy(alpha = if (p.isDark) 0.30f else 0.22f).compositeOver(baseFill)
+    val chipBorder = accent.copy(alpha = if (p.isDark) 0.56f else 0.44f)
+    val textColor = if (p.isDark) {
+        lerp(accent, Color.White, 0.36f)
+    } else {
+        lerp(accent, Color(0xFF0A1426), 0.30f)
+    }
     Surface(
         shape = RoundedCornerShape(50),
-        color = accent.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.30f))
+        color = chipBg,
+        border = BorderStroke(1.dp, chipBorder)
     ) {
         Row(
             modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
@@ -2565,9 +2330,9 @@ private fun ActiveAutomationChip(
             )
             Text(
                 text = label,
-                color = accent,
+                color = textColor,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2575,14 +2340,14 @@ private fun ActiveAutomationChip(
                 modifier = Modifier
                     .size(18.dp)
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.18f))
+                    .background(accent.copy(alpha = if (p.isDark) 0.32f else 0.22f))
                     .clickable(onClick = onCancel),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Hủy",
-                    tint = accent,
+                    tint = textColor,
                     modifier = Modifier.size(12.dp)
                 )
             }

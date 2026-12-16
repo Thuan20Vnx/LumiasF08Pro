@@ -1,5 +1,6 @@
 package com.lumias.f08pro.ui.screens
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -7,9 +8,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -18,6 +22,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +38,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AddCircleOutline
@@ -40,10 +47,13 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
@@ -70,6 +80,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,8 +103,13 @@ import com.lumias.f08pro.cloud.XiaomiDeviceCredential
 import com.lumias.f08pro.data.AppThemeMode
 import com.lumias.f08pro.data.BackgroundPreset
 import com.lumias.f08pro.data.KeepAliveMode
+import com.lumias.f08pro.data.QingpingSyncMode
 import com.lumias.f08pro.data.SavedDeviceConfig
 import com.lumias.f08pro.network.OtaUpdateManager
+import com.lumias.f08pro.network.QingpingBleScanner
+import com.lumias.f08pro.network.QingpingReading
+import com.lumias.f08pro.network.TemperatureService
+import com.lumias.f08pro.protocol.FanSnapshot
 import com.lumias.f08pro.ui.components.AppleSwitch
 import com.lumias.f08pro.ui.components.GlassCard
 import com.lumias.f08pro.ui.components.GlassPillBadge
@@ -103,11 +119,14 @@ import com.lumias.f08pro.ui.theme.LumiasColors
 import com.lumias.f08pro.widget.LumiasBarWidgetProvider
 import com.lumias.f08pro.widget.LumiasCompactWidgetProvider
 import com.lumias.f08pro.widget.LumiasFullWidgetProvider
+import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
+    snapshot: FanSnapshot,
     config: SavedDeviceConfig,
     logs: List<String>,
     otaState: OtaUiState,
@@ -124,6 +143,11 @@ fun SettingsScreen(
     onSelectKeepAliveMode: (KeepAliveMode) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectBackgroundPreset: (BackgroundPreset) -> Unit,
+    onUpdateQingpingSync: (mode: QingpingSyncMode, intervalMinutes: Int) -> Unit,
+    onBindQingping: (mac: String, name: String, tempC: Double?, humidityPct: Double?, batteryPct: Int?) -> Unit,
+    onClearQingping: () -> Unit,
+    onUpdateLocationFallback: (useGps: Boolean, cityName: String, lat: Double, lon: Double) -> Unit,
+    onRefreshTemp: () -> Unit,
     onRefreshLogs: () -> Unit,
     onClearLogs: () -> Unit,
     onSaveOtaConfig: (source: String, autoCheck: Boolean) -> Unit,
@@ -133,14 +157,72 @@ fun SettingsScreen(
     val p = LocalLumiasPalette.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     var showAdvanced by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
     var showLogSheet by remember { mutableStateOf(false) }
     var showAddDeviceSheet by remember { mutableStateOf(false) }
     var showAppearanceSection by remember { mutableStateOf(false) }
     var showWidgetSection by remember { mutableStateOf(false) }
+    var showSensorSection by remember { mutableStateOf(false) }
+    var showGpsSection by remember { mutableStateOf(false) }
     var showSystemSection by remember { mutableStateOf(false) }
     var showOtaSection by remember { mutableStateOf(false) }
+    var showQingpingInfoDialog by remember { mutableStateOf(false) }
+    var showGpsInfoDialog by remember { mutableStateOf(false) }
+    var showConfirmDisconnectQingping by remember { mutableStateOf(false) }
+
+    var bleScanning by remember { mutableStateOf(false) }
+    var bleFoundList by remember { mutableStateOf<List<QingpingReading>>(emptyList()) }
+    var bleStatusMsg by remember { mutableStateOf<String?>(null) }
+
+    fun launchQingpingScan() {
+        if (!QingpingBleScanner.isBluetoothEnabled(context)) {
+            bleStatusMsg = "Hãy bật Bluetooth trên điện thoại trước khi quét đồng hồ Qingping."
+            return
+        }
+        bleScanning = true
+        bleStatusMsg = "Đang quét sóng BLE từ đồng hồ Qingping (7 giây)…"
+        bleFoundList = emptyList()
+        scope.launch {
+            val found = QingpingBleScanner.scanSensors(
+                context = context,
+                durationMs = 7_500L,
+                onLiveUpdate = { list -> bleFoundList = list }
+            )
+            bleFoundList = found
+            bleScanning = false
+            bleStatusMsg = if (found.isEmpty()) {
+                "Chưa thấy đồng hồ Qingping gần đây. Đảm bảo đồng hồ ở gần điện thoại (< 8m)."
+            } else {
+                "Tìm thấy ${found.size} cảm biến BLE — chạm vào để liên kết."
+            }
+        }
+    }
+
+    val blePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted.values.all { it }) {
+            launchQingpingScan()
+        } else {
+            bleStatusMsg = "Cần cấp quyền Thiết bị ở gần (Bluetooth) để đọc nhiệt độ/độ ẩm từ đồng hồ Qingping."
+        }
+    }
+
+    fun requestAndScanQingping() {
+        if (QingpingBleScanner.hasBlePermissions(context)) {
+            launchQingpingScan()
+        } else {
+            val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            blePermissionLauncher.launch(perms)
+        }
+    }
+
     val appVersion = remember { OtaUpdateManager.getCurrentVersion(context) }
 
     var renameTargetDid by remember { mutableStateOf<String?>(null) }
@@ -877,6 +959,416 @@ fun SettingsScreen(
             }
         }
 
+        // Card 3b: Qingping Bluetooth Sensor & GPS Fallback (Collapsible, hidden by default)
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showSensorSection = !showSensorSection }
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.DeviceThermostat, null, tint = LumiasColors.AmberCaution, modifier = Modifier.size(20.dp))
+                            Column {
+                                Text(
+                                    text = "Cảm biến Qingping & Vị trí GPS",
+                                    color = p.ink,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val sensorSummary = if (config.qingpingMac.isNotBlank()) {
+                                    val reading = snapshot.currentTempC?.let { t ->
+                                        val hum = snapshot.currentHumidityPct?.let { String.format(Locale.US, " · %.0f%%", it) }.orEmpty()
+                                        String.format(Locale.US, "%.1f°C%s", t, hum)
+                                    } ?: "Đã liên kết BLE"
+                                    "Qingping: $reading"
+                                } else {
+                                    if (config.tempUseGps) "GPS · Dự phòng: ${config.tempCityName}"
+                                    else "Thời tiết: ${config.tempCityName}"
+                                }
+                                Text(
+                                    text = sensorSummary,
+                                    color = p.muted,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = if (showSensorSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = p.muted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showSensorSection) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            HorizontalDivider(color = p.divider)
+
+                            // Sub-card A: Qingping Bluetooth Alarm Clock
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = p.softBlueSurface.copy(alpha = if (p.isDark) 0.7f else 0.65f),
+                                border = BorderStroke(1.dp, LumiasColors.AppleBlue.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.BluetoothSearching, null, tint = LumiasColors.AppleBlue, modifier = Modifier.size(18.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (config.qingpingMac.isNotBlank()) config.qingpingName.ifBlank { "Đồng hồ Qingping" }
+                                                        else "Đồng hồ Qingping Bluetooth",
+                                                        color = p.ink,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Info,
+                                                        contentDescription = "Lưu ý dùng Qingping",
+                                                        tint = if (showQingpingInfoDialog) LumiasColors.AppleBlue else p.muted,
+                                                        modifier = Modifier
+                                                            .size(17.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable { showQingpingInfoDialog = true }
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (config.qingpingMac.isNotBlank()) "MAC: ${config.qingpingMac} · Đọc trực tiếp BLE"
+                                                    else "Đọc nhiệt độ & độ ẩm phòng không cần mạng",
+                                                    color = p.muted,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                        if (config.qingpingMac.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = LumiasColors.CoralAlert.copy(alpha = 0.14f),
+                                                onClick = { showConfirmDisconnectQingping = true }
+                                            ) {
+                                                Text(
+                                                    text = "Hủy",
+                                                    color = LumiasColors.CoralAlert,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (config.qingpingMac.isNotBlank()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "Tần suất cập nhật Bluetooth",
+                                                color = p.ink,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(36.dp)
+                                                    .clip(RoundedCornerShape(11.dp))
+                                                    .background(p.cardBg)
+                                                    .padding(3.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                QingpingSyncMode.entries.forEach { sm ->
+                                                    val sel = config.qingpingSyncMode == sm
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .fillMaxSize()
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(if (sel) LumiasColors.AppleBlue else Color.Transparent)
+                                                            .clickable {
+                                                                onUpdateQingpingSync(sm, config.qingpingIntervalMinutes)
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = sm.label,
+                                                            color = if (sel) Color.White else p.muted,
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Text(
+                                                text = when (config.qingpingSyncMode) {
+                                                    QingpingSyncMode.AUTO -> "Tự động: 3 phút/lần khi đang mở, 10 phút/lần ở chế độ nền."
+                                                    QingpingSyncMode.LIVE -> "Luôn đọc liên tục thời gian thực (~2 giây/lần, tốn pin hơn)."
+                                                    QingpingSyncMode.INTERVAL -> {
+                                                        val m = config.qingpingIntervalMinutes
+                                                        val lbl = if (m >= 60) "${m / 60} giờ" else "$m phút"
+                                                        "Đọc xen kẽ mỗi $lbl một lần để tiết kiệm pin."
+                                                    }
+                                                },
+                                                color = p.muted,
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp
+                                            )
+
+                                            AnimatedVisibility(visible = config.qingpingSyncMode == QingpingSyncMode.INTERVAL) {
+                                                val intervals = listOf(
+                                                    1 to "1p", 3 to "3p", 5 to "5p",
+                                                    15 to "15p", 30 to "30p", 60 to "1 giờ", 120 to "2 giờ"
+                                                )
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    intervals.forEach { (mins, lbl) ->
+                                                        val sel = config.qingpingIntervalMinutes == mins
+                                                        Surface(
+                                                            shape = RoundedCornerShape(50),
+                                                            color = if (sel) LumiasColors.AppleBlue else p.cardBg,
+                                                            onClick = { onUpdateQingpingSync(QingpingSyncMode.INTERVAL, mins) }
+                                                        ) {
+                                                            Text(
+                                                                text = lbl,
+                                                                color = if (sel) Color.White else p.ink,
+                                                                fontSize = 11.5.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = { requestAndScanQingping() },
+                                        enabled = !bleScanning,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = LumiasColors.AppleBlue),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        if (bleScanning) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.size(8.dp))
+                                            Text("Đang quét đồng hồ Qingping…", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                        } else {
+                                            Icon(Icons.AutoMirrored.Rounded.BluetoothSearching, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.size(6.dp))
+                                            Text(
+                                                if (config.qingpingMac.isNotBlank()) "Quét lại cảm biến Qingping"
+                                                else "Quét đồng hồ Qingping gần đây",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+
+                                    bleStatusMsg?.let { msg ->
+                                        Text(
+                                            text = msg,
+                                            color = p.muted,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp
+                                        )
+                                    }
+
+                                    if (bleFoundList.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            bleFoundList.forEach { dev ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = p.cardBg,
+                                                    border = BorderStroke(1.dp, p.cardBorder),
+                                                    onClick = {
+                                                        onBindQingping(dev.mac, dev.name, dev.tempC, dev.humidityPct, dev.batteryPct)
+                                                        bleStatusMsg = "Đã liên kết ${dev.name}!"
+                                                        bleFoundList = emptyList()
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(dev.name, color = p.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                                            Text("${dev.mac} · ${dev.rssi} dBm", color = p.muted, fontSize = 10.5.sp)
+                                                        }
+                                                        val readingBadge = when {
+                                                            dev.tempC != null -> buildString {
+                                                                append(String.format(Locale.US, "%.1f°C", dev.tempC))
+                                                                dev.humidityPct?.let { append(String.format(Locale.US, " · %.0f%%", it)) }
+                                                            }
+                                                            dev.isConnectedGatt -> "Đang kết nối BLE"
+                                                            dev.isEncryptedOnly -> "MiBeacon mã hóa"
+                                                            else -> "Chạm để kết nối"
+                                                        }
+                                                        GlassPillBadge(
+                                                            text = readingBadge,
+                                                            accentColor = if (dev.tempC != null || dev.isConnectedGatt) LumiasColors.EmeraldActive else LumiasColors.AmberCaution
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Sub-card B: GPS & Fallback City (collapsible with (i) warning icon)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = p.subtleSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { showGpsSection = !showGpsSection },
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.LocationOn, null, tint = LumiasColors.AppleBlue, modifier = Modifier.size(18.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Text("Địa điểm GPS & Dự phòng", color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Info,
+                                                        contentDescription = "Lưu ý GPS",
+                                                        tint = if (showGpsInfoDialog) LumiasColors.AppleBlue else p.muted,
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable { showGpsInfoDialog = true }
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (config.tempUseGps) "GPS · Dự phòng: ${config.tempCityName}" else "Tỉnh/Thành: ${config.tempCityName}",
+                                                    color = p.muted,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = if (showGpsSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = p.muted,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = showGpsSection) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text("Ưu tiên vị trí GPS máy", color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                                    Text("Chỉ dùng khi không liên kết đồng hồ Qingping", color = p.muted, fontSize = 11.sp)
+                                                }
+                                                AppleSwitch(
+                                                    checked = config.tempUseGps,
+                                                    onCheckedChange = { useGps ->
+                                                        onUpdateLocationFallback(useGps, config.tempCityName, config.tempLat, config.tempLon)
+                                                    }
+                                                )
+                                            }
+
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                TemperatureService.VN_CITIES.forEach { city ->
+                                                    val sel = config.tempCityName == city.name
+                                                    Surface(
+                                                        shape = RoundedCornerShape(50),
+                                                        color = if (sel) LumiasColors.AppleBlue else p.cardBg,
+                                                        onClick = {
+                                                            onUpdateLocationFallback(config.tempUseGps, city.name, city.lat, city.lon)
+                                                            if (config.qingpingMac.isBlank()) onRefreshTemp()
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = city.name,
+                                                            color = if (sel) Color.White else p.ink,
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Card 4: System, Honor Background & Logs (Collapsible, hidden by default)
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -1290,6 +1782,100 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    // Info/Warning Dialog: Qingping Bluetooth Alarm Clock
+    if (showQingpingInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showQingpingInfoDialog = false },
+            containerColor = p.sheetBg,
+            title = {
+                Text("Lưu ý dùng đồng hồ Qingping", color = p.ink, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    text = "• Đọc trực tiếp nhiệt độ & độ ẩm phòng qua Bluetooth (hoạt động song song kể cả khi đang mở app Qingping+).\n\n" +
+                        "• Nên đặt đồng hồ cách điện thoại dưới 8 mét và bật Bluetooth.\n\n" +
+                        "• Khi đã liên kết đồng hồ, ứng dụng chỉ dùng nhiệt độ phòng thực tế (không tự nhảy sang thời tiết ngoài trời để tránh tắt nhầm quạt).\n\n" +
+                        "• Chế độ 'Luôn đọc' phản hồi tức thì nhưng tốn pin hơn 'Tự động' hoặc 'Xen kẽ'.",
+                    color = p.muted,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showQingpingInfoDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = LumiasColors.AppleBlue)
+                ) {
+                    Text("Đã hiểu", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    // Info/Warning Dialog: GPS & Fallback Weather
+    if (showGpsInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showGpsInfoDialog = false },
+            containerColor = p.sheetBg,
+            title = {
+                Text("Lưu ý Địa điểm GPS & Dự phòng", color = p.ink, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    text = "• Chỉ dùng để lấy nhiệt độ thời tiết ngoài trời khi bạn CHƯA liên kết đồng hồ Qingping.\n\n" +
+                        "• Cần kết nối Internet và quyền Vị trí (nếu bật ưu tiên GPS).\n\n" +
+                        "• Lưu ý: Nhiệt độ ngoài trời (nhất là ban đêm) có thể chênh lệch 5–10°C so với nhiệt độ thực tế trong phòng kín.",
+                    color = p.muted,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showGpsInfoDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = LumiasColors.AppleBlue)
+                ) {
+                    Text("Đã hiểu", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    // Confirm Disconnect Qingping Dialog
+    if (showConfirmDisconnectQingping) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDisconnectQingping = false },
+            containerColor = p.sheetBg,
+            title = {
+                Text("Hủy liên kết đồng hồ Qingping?", color = p.ink, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    text = "Bạn có chắc muốn ngắt kết nối với ${config.qingpingName.ifBlank { "Đồng hồ Qingping" }} (${config.qingpingMac}) không? Ứng dụng sẽ dừng đọc nhiệt độ & độ ẩm phòng từ cảm biến này.",
+                    color = p.muted,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showConfirmDisconnectQingping = false
+                        onClearQingping()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = LumiasColors.CoralAlert)
+                ) {
+                    Text("Xác nhận hủy", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDisconnectQingping = false }) {
+                    Text("Quay lại", color = p.muted, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 
     // Rename Fan Dialog

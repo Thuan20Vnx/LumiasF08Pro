@@ -211,10 +211,32 @@ class TemperatureControlTest {
             tempC = 23.7,
             autoOffBelowMin = true,
             smartCurve = true,
+            autoOffThresholdC = 24,
             sensitivity = TempComfortSensitivity.GENTLE,
             hourOfDay = 23
         )
         assertFalse(room237.shouldBeOn)
+
+        // User customizes auto-off threshold to 26°C -> turns OFF at 25.5°C, stays ON at 26.2°C
+        val customOff255 = TemperatureService.evaluateTargetFanState(
+            tempC = 25.5,
+            autoOffBelowMin = true,
+            smartCurve = true,
+            autoOffThresholdC = 26,
+            sensitivity = TempComfortSensitivity.BALANCED,
+            hourOfDay = 2
+        )
+        assertFalse(customOff255.shouldBeOn)
+
+        val customStay262 = TemperatureService.evaluateTargetFanState(
+            tempC = 26.2,
+            autoOffBelowMin = true,
+            smartCurve = true,
+            autoOffThresholdC = 26,
+            sensitivity = TempComfortSensitivity.BALANCED,
+            hourOfDay = 2
+        )
+        assertTrue(customStay262.shouldBeOn)
     }
 
     private fun assertNoOverlaps(rules: List<TempRangeRule>) {
