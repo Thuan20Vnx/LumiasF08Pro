@@ -41,7 +41,8 @@ enum class BackgroundPreset(val code: String, val label: String) {
     PURE_WHITE("white", "Thuần trắng"),
     ICE_GLASS("ice", "Kính xanh"),
     SOFT_MINT("mint", "Bạc hà"),
-    WARM_SAND("sand", "Kem ấm");
+    WARM_SAND("sand", "Kem ấm"),
+    LIQUID_GLASS("liquid", "Liquid Glass");
 
     companion object {
         fun fromCode(code: String?): BackgroundPreset =

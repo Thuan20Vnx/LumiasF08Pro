@@ -41,6 +41,7 @@ object LumiasColors {
 @Immutable
 data class LumiasPalette(
     val isDark: Boolean,
+    val isLiquidGlass: Boolean = false,
     val ink: Color,
     val muted: Color,
     val cardBg: Color,
@@ -69,9 +70,34 @@ fun buildLumiasPalette(isDark: Boolean, preset: BackgroundPreset): LumiasPalette
         BackgroundPreset.ICE_GLASS -> if (isDark) Color(0xFF0A1222) else LumiasColors.IceMist
         BackgroundPreset.SOFT_MINT -> if (isDark) Color(0xFF081714) else Color(0xFFE6F7F0)
         BackgroundPreset.WARM_SAND -> if (isDark) Color(0xFF17130E) else Color(0xFFFAF5EC)
+        BackgroundPreset.LIQUID_GLASS -> if (isDark) Color(0xFF060E1E) else Color(0xFFE6F1FF)
     }
     return if (isDark) {
         when (preset) {
+            BackgroundPreset.LIQUID_GLASS -> LumiasPalette(
+                isDark = true,
+                isLiquidGlass = true,
+                ink = Color(0xFFF5FAFF),
+                muted = Color(0xFFA6BDD9),
+                cardBg = Color(0x78111E36),
+                cardHighlightBg = Color(0x94162B4E),
+                previewCardBg = Color(0x6E0E1A30),
+                cardBorder = Color(0x5493C5FD),
+                subtleSurface = Color(0x7A1B2D4B),
+                softBlueSurface = Color(0x881A3966),
+                softGreenSurface = Color(0x82133A2E),
+                divider = Color(0x2EC7E2FF),
+                sheetBg = Color(0xEB0B1528),
+                dockTop = Color(0xB81D3152),
+                dockMid = Color(0x9E14243E),
+                dockBottom = Color(0xB80E1B31),
+                dockScrim = headerBase,
+                headerFadeColor = headerBase,
+                inactiveTileBg = Color(0x7A1A2C4A),
+                inactivePowerBg = Color(0x8A213659),
+                inactiveTrack = Color(0x7A2A436B),
+                switchOffTrack = Color(0x664A648C)
+            )
             BackgroundPreset.SOFT_MINT -> LumiasPalette(
                 isDark = true,
                 ink = Color(0xFFF0FDF8),
@@ -167,6 +193,30 @@ fun buildLumiasPalette(isDark: Boolean, preset: BackgroundPreset): LumiasPalette
         }
     } else {
         when (preset) {
+            BackgroundPreset.LIQUID_GLASS -> LumiasPalette(
+                isDark = false,
+                isLiquidGlass = true,
+                ink = Color(0xFF0B1528),
+                muted = Color(0xFF475C78),
+                cardBg = Color(0x78FFFFFF),
+                cardHighlightBg = Color(0x94EBF4FF),
+                previewCardBg = Color(0x6EFFFFFF),
+                cardBorder = Color(0xEBFFFFFF),
+                subtleSurface = Color(0x80E3EEFF),
+                softBlueSurface = Color(0x8FD6E8FF),
+                softGreenSurface = Color(0x8CD8F5E8),
+                divider = Color(0x1E0F2952),
+                sheetBg = Color(0xECF2F8FF),
+                dockTop = Color(0xCCFFFFFF),
+                dockMid = Color(0xA8EDF5FF),
+                dockBottom = Color(0xBCE2EEFF),
+                dockScrim = headerBase,
+                headerFadeColor = headerBase,
+                inactiveTileBg = Color(0x80DDEAFF),
+                inactivePowerBg = Color(0x8FD5E4F7),
+                inactiveTrack = Color(0x88C8DCF7),
+                switchOffTrack = Color(0x454A6282)
+            )
             BackgroundPreset.SOFT_MINT -> LumiasPalette(
                 isDark = false,
                 ink = LumiasColors.DeepInk,

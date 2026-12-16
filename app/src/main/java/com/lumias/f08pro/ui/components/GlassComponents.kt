@@ -103,6 +103,11 @@ fun AmbientGlassBackground(
         } else {
             listOf(Color(0xFFFAF5EC), Color(0xFFFDFBF7), Color(0xFFF5EFE4))
         }
+        BackgroundPreset.LIQUID_GLASS -> if (p.isDark) {
+            listOf(Color(0xFF050B18), Color(0xFF0A1429), Color(0xFF071222))
+        } else {
+            listOf(Color(0xFFDCEBFF), Color(0xFFEDE8FF), Color(0xFFD9F6FF))
+        }
     }
 
     Box(
@@ -110,7 +115,65 @@ fun AmbientGlassBackground(
             .fillMaxSize()
             .background(Brush.verticalGradient(colors = baseColors))
     ) {
-        if (preset != BackgroundPreset.PURE_WHITE) {
+        if (preset == BackgroundPreset.LIQUID_GLASS) {
+            // Multi-spectral refractive aurora orbs behind translucent Liquid Glass surfaces
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                if (p.isDark) Color(0x4838BDF8) else Color(0x8038BDF8),
+                                Color.Transparent
+                            ),
+                            center = Offset(920f, 220f),
+                            radius = 760f
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                if (p.isDark) Color(0x44818CF8) else Color(0x66A78BFA),
+                                Color.Transparent
+                            ),
+                            center = Offset(140f, 920f),
+                            radius = 780f
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                if (p.isDark) Color(0x382DD4BF) else Color(0x602DD4BF),
+                                Color.Transparent
+                            ),
+                            center = Offset(960f, 1780f),
+                            radius = 800f
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                if (p.isDark) Color(0x36007AFF) else Color(0x52007AFF),
+                                Color.Transparent
+                            ),
+                            center = Offset(220f, 2200f),
+                            radius = 740f
+                        )
+                    )
+            )
+        } else if (preset != BackgroundPreset.PURE_WHITE) {
             val topGlow = when (preset) {
                 BackgroundPreset.ICE_GLASS -> if (p.isDark) Color(0x2838BDF8) else Color(0x5538BDF8)
                 BackgroundPreset.SOFT_MINT -> if (p.isDark) Color(0x2434C759) else Color(0x4034C759)
@@ -251,6 +314,26 @@ fun GlassCard(
         Brush.linearGradient(
             colors = listOf(LumiasColors.AppleBlue, LumiasColors.SkyCyan)
         )
+    } else if (p.isLiquidGlass) {
+        if (p.isDark) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color(0x70E0F2FE),
+                    Color(0x3893C5FD),
+                    Color(0x28A78BFA),
+                    Color(0x4038BDF8)
+                )
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFFFFFFF),
+                    Color(0xCCFFFFFF),
+                    Color(0x5538BDF8),
+                    Color(0xAAFFFFFF)
+                )
+            )
+        }
     } else if (p.isDark) {
         Brush.linearGradient(
             colors = listOf(
@@ -402,19 +485,29 @@ fun LiquidGlassBottomBar(
     )
 
     val p = LocalLumiasPalette.current
-    val glassSurfaceBrush = remember(p.isDark) {
+    val glassSurfaceBrush = remember(p.dockTop, p.dockMid, p.dockBottom) {
         Brush.verticalGradient(
             colors = listOf(p.dockTop, p.dockMid, p.dockBottom)
         )
     }
-    val glassRimBrush = remember(p.isDark) {
-        if (p.isDark) {
+    val glassRimBrush = remember(p.isDark, p.isLiquidGlass, p.cardBorder) {
+        if (p.isLiquidGlass) {
+            if (p.isDark) {
+                Brush.verticalGradient(
+                    colors = listOf(Color(0x77E0F2FE), Color(0x3838BDF8), Color(0x22A78BFA))
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFFFFFF), Color(0xDDFFFFFF), Color(0x6638BDF8))
+                )
+            }
+        } else if (p.isDark) {
             Brush.verticalGradient(
                 colors = listOf(Color(0x44FFFFFF), Color(0x22FFFFFF), Color(0x11000000))
             )
         } else {
             Brush.verticalGradient(
-                colors = listOf(Color(0xFFFFFFFF), Color(0xCCFFFFFF), Color(0x4494A3B8))
+                colors = listOf(Color(0xFFFFFFFF), p.cardBorder, p.cardBorder.copy(alpha = 0.55f))
             )
         }
     }

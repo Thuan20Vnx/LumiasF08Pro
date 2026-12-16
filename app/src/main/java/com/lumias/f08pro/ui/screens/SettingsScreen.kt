@@ -74,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -140,7 +141,6 @@ fun SettingsScreen(
     var showWidgetSection by remember { mutableStateOf(false) }
     var showSystemSection by remember { mutableStateOf(false) }
     var showOtaSection by remember { mutableStateOf(false) }
-    var otaSourceInput by remember(config.otaUpdateSource) { mutableStateOf(config.otaUpdateSource) }
     val appVersion = remember { OtaUpdateManager.getCurrentVersion(context) }
 
     var renameTargetDid by remember { mutableStateOf<String?>(null) }
@@ -714,56 +714,80 @@ fun SettingsScreen(
                                 }
                             }
 
-                            // Background Preset swatches
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Background Preset swatches (2 balanced rows for 5 presets incl. Liquid Glass)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     text = "Màu nền (Preset)",
                                     color = p.muted,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    BackgroundPreset.entries.forEach { preset ->
-                                        val sel = config.backgroundPreset == preset
-                                        val swatchColor = when (preset) {
-                                            BackgroundPreset.PURE_WHITE -> if (p.isDark) Color(0xFF090D14) else Color(0xFFFFFFFF)
-                                            BackgroundPreset.ICE_GLASS -> if (p.isDark) Color(0xFF102542) else Color(0xFFD6E9FF)
-                                            BackgroundPreset.SOFT_MINT -> if (p.isDark) Color(0xFF0E2C24) else Color(0xFFD8F5E9)
-                                            BackgroundPreset.WARM_SAND -> if (p.isDark) Color(0xFF2B2218) else Color(0xFFF6ECDC)
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = if (sel) p.softBlueSurface else p.subtleSurface,
-                                            border = BorderStroke(
-                                                if (sel) 1.5.dp else 1.dp,
-                                                if (sel) LumiasColors.AppleBlue else p.cardBorder
-                                            ),
-                                            onClick = { onSelectBackgroundPreset(preset) },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                val presetRows = remember {
+                                    listOf(
+                                        listOf(BackgroundPreset.PURE_WHITE, BackgroundPreset.ICE_GLASS, BackgroundPreset.SOFT_MINT),
+                                        listOf(BackgroundPreset.WARM_SAND, BackgroundPreset.LIQUID_GLASS)
+                                    )
+                                }
+                                presetRows.forEach { rowPresets ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowPresets.forEach { preset ->
+                                            val sel = config.backgroundPreset == preset
+                                            val swatchBrush = when (preset) {
+                                                BackgroundPreset.PURE_WHITE -> Brush.linearGradient(
+                                                    if (p.isDark) listOf(Color(0xFF090D14), Color(0xFF1C2433))
+                                                    else listOf(Color(0xFFFFFFFF), Color(0xFFF1F5F9))
+                                                )
+                                                BackgroundPreset.ICE_GLASS -> Brush.linearGradient(
+                                                    if (p.isDark) listOf(Color(0xFF102542), Color(0xFF1D3B66))
+                                                    else listOf(Color(0xFFD6E9FF), Color(0xFFEBF4FF))
+                                                )
+                                                BackgroundPreset.SOFT_MINT -> Brush.linearGradient(
+                                                    if (p.isDark) listOf(Color(0xFF0E2C24), Color(0xFF164236))
+                                                    else listOf(Color(0xFFD8F5E9), Color(0xFFECFAF4))
+                                                )
+                                                BackgroundPreset.WARM_SAND -> Brush.linearGradient(
+                                                    if (p.isDark) listOf(Color(0xFF2B2218), Color(0xFF3E3123))
+                                                    else listOf(Color(0xFFF6ECDC), Color(0xFFFDF7EC))
+                                                )
+                                                BackgroundPreset.LIQUID_GLASS -> Brush.linearGradient(
+                                                    if (p.isDark) listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFF2DD4BF))
+                                                    else listOf(Color(0xFF93C5FD), Color(0xFFC4B5FD), Color(0xFF99F6E4))
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (sel) p.softBlueSurface else p.subtleSurface,
+                                                border = BorderStroke(
+                                                    if (sel) 1.5.dp else 1.dp,
+                                                    if (sel) LumiasColors.AppleBlue else p.cardBorder
+                                                ),
+                                                onClick = { onSelectBackgroundPreset(preset) },
+                                                modifier = Modifier.weight(1f)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(22.dp)
-                                                        .clip(CircleShape)
-                                                        .background(swatchColor)
-                                                        .border(1.dp, p.muted.copy(alpha = 0.35f), CircleShape)
-                                                )
-                                                Text(
-                                                    text = preset.label,
-                                                    color = if (sel) LumiasColors.AppleBlue else p.ink,
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Column(
+                                                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(22.dp)
+                                                            .clip(CircleShape)
+                                                            .background(swatchBrush)
+                                                            .border(1.dp, p.muted.copy(alpha = 0.35f), CircleShape)
+                                                    )
+                                                    Text(
+                                                        text = preset.label,
+                                                        color = if (sel) LumiasColors.AppleBlue else p.ink,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1100,15 +1124,6 @@ fun SettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             HorizontalDivider(color = p.divider)
 
-                            OutlinedTextField(
-                                value = otaSourceInput,
-                                onValueChange = { otaSourceInput = it },
-                                label = { Text("Nguồn OTA (GitHub repo / JSON)") },
-                                placeholder = { Text("vd: Thuan20Vnx/LumiasF08Pro") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1122,7 +1137,7 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "Tự báo khi bạn phát hành bản APK mới",
+                                        text = "Tự báo khi có phiên bản mới",
                                         color = p.muted,
                                         fontSize = 11.sp
                                     )
@@ -1130,39 +1145,33 @@ fun SettingsScreen(
                                 AppleSwitch(
                                     checked = config.otaAutoCheck,
                                     onCheckedChange = { enabled ->
-                                        onSaveOtaConfig(otaSourceInput, enabled)
+                                        onSaveOtaConfig(SavedDeviceConfig.DEFAULT_OTA_SOURCE, enabled)
                                     }
                                 )
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Button(
+                                onClick = {
+                                    onCheckOtaUpdate(SavedDeviceConfig.DEFAULT_OTA_SOURCE)
+                                },
+                                enabled = !otaState.isChecking && !otaState.isDownloading,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = LumiasColors.AppleBlue),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Button(
-                                    onClick = {
-                                        onSaveOtaConfig(otaSourceInput, config.otaAutoCheck)
-                                        onCheckOtaUpdate(otaSourceInput)
-                                    },
-                                    enabled = !otaState.isChecking && !otaState.isDownloading,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = LumiasColors.AppleBlue),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    if (otaState.isChecking) {
-                                        CircularProgressIndicator(
-                                            color = Color.White,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.size(8.dp))
-                                        Text("Đang kiểm tra…", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    } else {
-                                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.size(6.dp))
-                                        Text("Kiểm tra cập nhật", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    }
+                                if (otaState.isChecking) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.size(8.dp))
+                                    Text("Đang kiểm tra…", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("Kiểm tra cập nhật", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
 
@@ -1276,13 +1285,6 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-
-                            Text(
-                                text = "Hỗ trợ GitHub Releases (chỉ cần nhập tenban/ten-repo) hoặc link tệp update.json có chứa versionCode, versionName, changelog và apkUrl. Bản cập nhật ký cùng khóa sẽ cài đè giữ nguyên mọi dữ liệu.",
-                                color = p.muted,
-                                fontSize = 11.sp,
-                                lineHeight = 15.5.sp
-                            )
                         }
                     }
                 }
